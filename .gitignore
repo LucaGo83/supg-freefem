@@ -1,0 +1,8 @@
+*.aux
+*.log
+*.out
+*.eps
+*.txt
+.DS_Store
+*.py
+*.py

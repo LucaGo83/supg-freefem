@@ -1,0 +1,59 @@
+// =====================================================================
+//  Ordre de convergence : diffusion artificielle (O(h)) contre SUPG
+//  Solution analytique lisse u = sin(pi x) sin(pi y), eps petit.
+//  Lancement :  FreeFem++ -nw convergence.edp
+// =====================================================================
+
+real eps = 1.e-6;
+real b1 = 1., b2 = 0.5;
+real bnorm = sqrt(b1^2 + b2^2);
+
+func uex = sin(pi * x) * sin(pi * y); // sol analytique
+func f   = eps * 2. * pi^2 * sin(pi * x) * sin(pi * y)
+         + b1 * pi * cos(pi * x) * sin(pi * y)
+         + b2 * pi * sin(pi * x) * cos(pi * y);
+
+macro bgrad(u) (b1 * dx(u) + b2 * dy(u)) //
+macro Grad(u)  [dx(u), dy(u)]            //
+
+int[int] ns = [10, 20, 40, 80, 160];
+real[int] eAD(ns.n), eS(ns.n), hs(ns.n);
+
+ofstream file("convergence.txt");
+file << "# h  erreurL2_diffusion_artificielle  erreurL2_SUPG" << endl;
+
+for (int k = 0; k < ns.n; k++) {
+    mesh Th = square(ns[k], ns[k]);
+    fespace Vh(Th, P1);
+    fespace Ph(Th, P0);
+    Ph hK  = hTriangle;
+    Ph PeK = bnorm * hK / (2. * eps);
+    Ph tau = hK / (2. * bnorm) * (1. / tanh(PeK) - 1. / PeK);
+
+    Vh uAD, uS, v;
+
+    solve DiffArt(uAD, v)
+        = int2d(Th)( (eps + bnorm * hK / 2.) * Grad(uAD)' * Grad(v)
+                   + bgrad(uAD) * v )
+        - int2d(Th)( f * v )
+        + on(1, 2, 3, 4, uAD = 0);
+
+    solve SUPG(uS, v)
+        = int2d(Th)( eps * Grad(uS)' * Grad(v) + bgrad(uS) * v
+                   + tau * bgrad(uS) * bgrad(v) )
+        - int2d(Th)( f * v + tau * f * bgrad(v) )
+        + on(1, 2, 3, 4, uS = 0);
+
+    hs[k]  = 1. / ns[k];
+    eAD[k] = sqrt(int2d(Th, qforder = 5)( (uAD - uex)^2 )); // norme L2
+    eS[k]  = sqrt(int2d(Th, qforder = 5)( (uS  - uex)^2 )); // norme L2
+    file << hs[k] << " " << eAD[k] << " " << eS[k] << endl;
+}
+
+cout << "   h        ordre DA   ordre SUPG" << endl;
+for (int k = 1; k < ns.n; k++)
+    cout << hs[k] << "   "
+         << log(eAD[k-1] / eAD[k]) / log(2.) << "   "
+         << log(eS[k-1]  / eS[k])  / log(2.) << endl;
+// Attendu : ordre ~1 pour la diffusion artificielle,
+//           entre 1.5 (theorie, norme SUPG) et 2 pour SUPG en L2.

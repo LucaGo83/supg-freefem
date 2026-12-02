@@ -1,0 +1,100 @@
+// =====================================================================
+//  Advection-diffusion 2D a fort Peclet : Galerkin / diffusion
+//  artificielle / SUPG (elements finis P1, FreeFEM)
+//
+//      -eps Lap(u) + b . grad(u) = f   dans Omega = ]0,1[^2
+//                              u = 0   sur le bord
+//
+//  Avec b = (1,0), la solution exacte presente une couche limite
+//  exponentielle d'epaisseur ~ eps en sortie (x = 1).
+// =====================================================================
+
+///// Parametres///// 
+
+int    n    = 100;          // maillage n x n
+real   eps  = 1.e-3;       // diffusion (Peclet global = |b|/eps)
+real   b1   = 1., b2 = 0.; // champ d'advection (constant, div b = 0)
+func   f    = 1.;          // second membre
+
+real bnorm = sqrt(b1^2 + b2^2);
+
+///////  Maillage et espaces ///// 
+
+// Labels de square : 1 = bas, 2 = droite (sortie), 3 = haut, 4 = gauche
+mesh Th = square(n, n);
+fespace Vh(Th, P1);
+fespace Ph(Th, P0);       
+
+/////  Parametre de stabilisation (par element) ///// 
+
+// Peclet de maille Pe_K = |b| h_K / (2 eps)
+// tau_K = h_K / (2|b|) * (coth(Pe_K) - 1/Pe_K)   (optimal en 1D)
+Ph hK  = hTriangle;
+Ph PeK = bnorm * hK / (2. * eps);
+Ph tau = hK / (2. * bnorm) * (1. / tanh(PeK) - 1. / PeK);
+
+cout << "Peclet de maille : min = " << PeK[].min
+     << ", max = " << PeK[].max << endl;
+
+macro bgrad(u) (b1 * dx(u) + b2 * dy(u)) //
+macro Grad(u)  [dx(u), dy(u)]            //
+
+Vh uG, uAD, uS, v;
+
+/////   Galerkin standard ///// 
+problem Galerkin(uG, v)
+    = int2d(Th)( eps * Grad(uG)' * Grad(v) + bgrad(uG) * v )
+    - int2d(Th)( f * v )
+    + on(1, 2, 3, 4, uG = 0);
+
+/////  Diffusion artificielle isotrope (non consistante) ///// 
+//  eps  ->  eps + |b| h_K / 2   (en 1D : equivaut au decentrage amont)
+problem DiffArt(uAD, v)
+    = int2d(Th)( (eps + bnorm * hK / 2.) * Grad(uAD)' * Grad(v)
+               + bgrad(uAD) * v )
+    - int2d(Th)( f * v )
+    + on(1, 2, 3, 4, uAD = 0);
+
+/////  SUPG (fortement consistant) ///// 
+//  On ajoute  sum_K tau_K ( -eps Lap(u) + b.grad(u) - f , b.grad(v) )_K.
+//  En P1, Lap(u_h) = 0 sur chaque triangle : le terme disparait.
+problem SUPG(uS, v)
+    = int2d(Th)( eps * Grad(uS)' * Grad(v) + bgrad(uS) * v )
+    + int2d(Th)( tau * bgrad(uS) * bgrad(v) )
+    - int2d(Th)( f * v )
+    - int2d(Th)( tau * f * bgrad(v) )
+    + on(1, 2, 3, 4, uS = 0);
+
+Galerkin;
+DiffArt;
+SUPG;
+
+/////  Indicateurs d'oscillation ///// 
+// La solution exacte verifie 0 <= u <= 1/|b| (principe du maximum).
+cout << "Galerkin : min = " << uG[].min  << ", max = " << uG[].max  << endl;
+cout << "Diff.art.: min = " << uAD[].min << ", max = " << uAD[].max << endl;
+cout << "SUPG     : min = " << uS[].min  << ", max = " << uS[].max  << endl;
+
+/////  Figures ///// 
+plot(Th, wait = true, cmm = "Maillage");
+plot(uG,  value = true, fill = true, dim = 3, wait = true,
+     cmm = "Galerkin standard",       ps = "galerkin.eps");
+plot(uAD, value = true, fill = true, dim = 3, wait = true,
+     cmm = "Diffusion artificielle",  ps = "diffusion_artificielle.eps");
+plot(uS,  value = true, fill = true, dim = 3, wait = true,
+     cmm = "SUPG",                    ps = "supg.eps");
+
+///// Profil sur la ligne y = 1/2 (couche limite en x = 1)///// 
+// Colonnes : x, Galerkin, diffusion artificielle, SUPG, solution 1D exacte
+{
+    ofstream file("profil_y05.txt");
+    int np = 1000;
+    for (int i = 0; i <= np; i++) {
+        real xi = real(i) / np;
+        real uex = (xi - (exp((xi - 1.) / eps) - exp(-1. / eps))
+                         / (1. - exp(-1. / eps))) / bnorm;
+        file << xi << " " << uG(xi, 0.5) << " " << uAD(xi, 0.5) << " "
+             << uS(xi, 0.5) << " " << uex << endl;
+    }
+}
+cout << "Profil ecrit dans profil_y05.txt" << endl;
